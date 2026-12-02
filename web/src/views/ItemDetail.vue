@@ -72,7 +72,19 @@ async function copyProgress() {
   }
 }
 
+// 序號依品項分開填的料件：詳情頁依品項分組顯示
+const serialGroups = computed(() =>
+  (item.value?.quote_lines ?? []).filter((l) => l.serials?.length)
+    .map((l) => ({ name: String(l.name ?? '').trim().split('\n')[0], serials: l.serials })))
+
 async function markReceived() {
+  // 需序號的廠商：帶到編輯表單填序號（表單會切成已收貨、到貨日今天）
+  const { data: v, error: vErr } = await supabase.from('vendors').select('need_serials').eq('name', item.value.vendor).maybeSingle()
+  if (vErr) return toast('讀取廠商設定失敗：' + vErr.message, 'error')
+  if (v?.need_serials) {
+    toast('此廠商需填序號，請填好後儲存')
+    return router.push({ path: `/item/${props.id}/edit`, query: { receive: '1' } })
+  }
   if (!(await confirmBox('標記為已收貨（到貨日：今天）？', { ok: '已收貨' }))) return
   const { error } = await supabase.from('items').update({ status: 'received', received_date: todayStr() }).eq('id', props.id)
   if (error) toast('標記收貨失敗：' + error.message, 'error')
@@ -156,7 +168,16 @@ async function removeItem() {
         <dt>報價日</dt><dd>{{ fmtDate(item.quote_date) }}</dd>
         <dt>下單日</dt><dd>{{ fmtDate(item.order_date) }}</dd>
         <dt>到貨日</dt><dd>{{ fmtDate(item.received_date) }}</dd>
-        <template v-if="item.serials"><dt>序號（{{ item.serials.split('\n').filter(Boolean).length }} 個）</dt><dd class="pre">{{ item.serials }}</dd></template>
+        <template v-if="item.serials">
+          <dt>序號（{{ item.serials.split('\n').filter(Boolean).length }} 個）</dt>
+          <dd v-if="serialGroups.length">
+            <div v-for="(g, i) in serialGroups" :key="i" class="serial-group">
+              <strong>{{ g.name }}（{{ g.serials.length }}）</strong>
+              <div class="pre">{{ g.serials.join('\n') }}</div>
+            </div>
+          </dd>
+          <dd v-else class="pre">{{ item.serials }}</dd>
+        </template>
         <dt>備註</dt><dd class="pre">{{ item.note || '—' }}</dd>
       </dl>
     </section>

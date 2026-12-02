@@ -255,6 +255,7 @@ create table if not exists public.serial_units (
   issued_project  text,   -- 領用專案
   issued_date     date,   -- 領用日
   note            text,   -- 備註（退回入庫時保留）
+  model           text,   -- 型號（報價明細品名第一行；舊資料為 null）
   created_at      timestamptz not null default now(),
   updated_at      timestamptz not null default now(),
   unique (item_id, serial)
@@ -272,16 +273,37 @@ drop trigger if exists serial_units_touch on public.serial_units;
 create trigger serial_units_touch before update on public.serial_units
   for each row execute function public.serial_units_touch();
 
--- items.serials（一行一個）→ serial_units
+-- items.serials（一行一個）或報價明細列的 serials → serial_units（同 serial_model_migration.sql）
 create or replace function public.items_sync_serials()
 returns trigger language plpgsql security definer set search_path = public as $$
 declare
   s text[];
+  m text[];
   blocked text;
 begin
-  select coalesce(array_agg(distinct btrim(x)), '{}') into s
-  from unnest(string_to_array(coalesce(new.serials, ''), E'\n')) x
-  where btrim(x) <> '';
+  if exists (
+    select 1 from jsonb_array_elements(coalesce(new.quote_lines, '[]'::jsonb)) l
+    where jsonb_typeof(l->'serials') = 'array' and jsonb_array_length(l->'serials') > 0
+  ) then
+    -- 同一序號出現在多列時取第一列
+    select coalesce(array_agg(t.serial order by t.ord), '{}'), coalesce(array_agg(t.model order by t.ord), '{}')
+    into s, m
+    from (
+      select distinct on (btrim(x.v)) btrim(x.v) as serial,
+             nullif(split_part(btrim(coalesce(l.v->>'name', '')), E'\n', 1), '') as model,
+             l.i * 100000 + x.j as ord
+      from jsonb_array_elements(new.quote_lines) with ordinality l(v, i),
+           jsonb_array_elements_text(case when jsonb_typeof(l.v->'serials') = 'array' then l.v->'serials' else '[]'::jsonb end)
+             with ordinality x(v, j)
+      where btrim(x.v) <> ''
+      order by btrim(x.v), l.i, x.j
+    ) t;
+  else
+    select coalesce(array_agg(distinct btrim(x)), '{}') into s
+    from unnest(string_to_array(coalesce(new.serials, ''), E'\n')) x
+    where btrim(x) <> '';
+    m := array_fill(null::text, array[cardinality(s)]);
+  end if;
 
   select string_agg(serial, '、') into blocked
   from serial_units where item_id = new.id and status = 'issued' and not (serial = any(s));
@@ -290,14 +312,16 @@ begin
   end if;
 
   delete from serial_units where item_id = new.id and not (serial = any(s));
-  insert into serial_units (item_id, serial)
-  select new.id, x from unnest(s) x
-  on conflict (item_id, serial) do nothing;
+  -- 已存在的序號只更新型號，保留在庫／領用狀態
+  insert into serial_units (item_id, serial, model)
+  select new.id, u.serial, u.model from unnest(s, m) as u(serial, model)
+  on conflict (item_id, serial) do update set model = excluded.model
+    where serial_units.model is distinct from excluded.model;
   return null;
 end $$;
 
 drop trigger if exists items_sync_serials on public.items;
-create trigger items_sync_serials after insert or update of serials on public.items
+create trigger items_sync_serials after insert or update of serials, quote_lines on public.items
   for each row execute function public.items_sync_serials();
 
 -- 既有料件的序號全部轉為在庫

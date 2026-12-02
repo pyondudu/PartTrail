@@ -41,6 +41,8 @@ const all = computed(() =>
   units.value
     .map((u) => ({ ...u, item: itemMap.value.get(u.item_id) }))
     .filter((u) => u.item && trackedVendors.value.has(u.item.vendor))
+    // 型號：序號依品項填的用該品項；舊資料用明細第一列／品名
+    .map((u) => ({ ...u, modelName: u.model || modelOf(u.item) }))
     .sort((a, b) =>
       (a.item.received_date || '9999').localeCompare(b.item.received_date || '9999')
       || String(a.item.part_name).localeCompare(String(b.item.part_name))
@@ -63,7 +65,7 @@ const matched = computed(() =>
   all.value.filter((u) => {
     if (vendor.value && u.item.vendor !== vendor.value) return false
     if (!kw.value) return true
-    const hay = [u.serial, u.item.part_name, u.item.spec, ...(u.item.quote_lines ?? []).map((l) => l.name), u.item.vendor, u.item.project, u.issued_project, u.note].join(' ').toLowerCase()
+    const hay = [u.serial, u.model, u.item.part_name, u.item.spec, ...(u.item.quote_lines ?? []).map((l) => l.name), u.item.vendor, u.item.project, u.issued_project, u.note].join(' ').toLowerCase()
     return hay.includes(kw.value)
   }))
 const rows = computed(() => matched.value.filter((u) => !status.value || u.status === status.value))
@@ -72,7 +74,7 @@ const rows = computed(() => matched.value.filter((u) => !status.value || u.statu
 const summary = computed(() => {
   const m = new Map()
   for (const u of matched.value) {
-    const model = modelOf(u.item)
+    const model = u.modelName
     const key = model + '\u0000' + (u.item.vendor ?? '')
     let g = m.get(key)
     if (!g) m.set(key, (g = { key, model, part: u.item.part_name, vendor: u.item.vendor, in_stock: 0, issued: 0 }))
@@ -215,7 +217,7 @@ async function saveEdit() {
             <td class="mono nowrap">{{ u.serial }}</td>
             <td>
               <router-link :to="{ path: '/item/' + u.item_id, query: { from: 'inventory' } }" class="item-link">{{ u.item.part_name }}</router-link>
-              <div v-if="firstLineText(u.item) || u.item.spec" class="sub">{{ firstLineText(u.item) || u.item.spec }}</div>
+              <div v-if="u.model || firstLineText(u.item) || u.item.spec" class="sub">{{ u.model || firstLineText(u.item) || u.item.spec }}</div>
             </td>
             <td>{{ u.item.vendor }}</td>
             <td class="nowrap">{{ fmtDate(u.item.received_date) }}</td>

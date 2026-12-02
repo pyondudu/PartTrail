@@ -327,6 +327,13 @@ label > input, label > textarea, label > select { color: var(--text); font-size:
 label.invalid { color: var(--overdue); font-weight: 600; }
 label.invalid > input, label.invalid > textarea, label.invalid > select { border-color: var(--overdue); background: var(--overdue-bg); }
 label.invalid::after { content: "此欄必填"; font-size: 0.75rem; font-weight: 400; }
+/* 序號依品項分開填：外層是 div（不能巢狀 label），樣式比照 label */
+div.serials-field { display: flex; flex-direction: column; gap: 8px; font-size: 0.875rem; color: var(--muted); }
+div.serials-field.invalid { color: var(--overdue); font-weight: 600; }
+div.serials-field.invalid textarea { border-color: var(--overdue); background: var(--overdue-bg); }
+.line-serials { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.line-serials-title { color: var(--text); font-weight: 600; }
+.serial-group + .serial-group { margin-top: 8px; }
 .items-table .name + .sub { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ── 報價明細 ── */

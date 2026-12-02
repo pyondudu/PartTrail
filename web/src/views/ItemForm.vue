@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, watchEffect } from 'vue'
-import { onBeforeRouteLeave, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { supabase } from '../lib/supabase'
 import { store, getItem } from '../lib/store'
 import { uploadAttachments, renameDuplicates } from '../lib/attachments'
@@ -11,6 +11,7 @@ import Skeleton from '../components/Skeleton.vue'
 
 const props = defineProps({ id: String })
 const router = useRouter()
+const route = useRoute()
 const isNew = computed(() => !props.id)
 
 const EMPTY = {
@@ -20,7 +21,7 @@ const EMPTY = {
   status: 'quoted', order_date: null, due_date: null,
   received_date: null, serials: '', note: '',
 }
-const blankLine = (unit = 'pcs') => ({ name: '', qty: null, unit, price: null })
+const blankLine = (unit = 'pcs') => ({ name: '', qty: null, unit, price: null, serialsText: '' })
 const form = reactive({ ...EMPTY, quote_lines: [blankLine()] })
 // 新增時通常報價單一到就已下單：預設「已下單」、下單日帶今天，只有報價時再點回「已報價」
 if (isNew.value) setStatus('ordered')
@@ -32,6 +33,7 @@ const reason = ref('')
 const err = ref('')
 const busy = ref(false)
 const amountTouched = ref(false) // 報價金額手動改過就不再依明細覆蓋
+const lineSerialMode = ref(true) // 序號依報價明細品項分開填；舊資料（只有單一序號欄）載入時設為 false
 
 watchEffect(() => {
   if (isNew.value || original.value) return
@@ -39,11 +41,22 @@ watchEffect(() => {
   if (item) {
     original.value = item
     for (const k of Object.keys(EMPTY)) form[k] = item[k] ?? EMPTY[k]
-    form.quote_lines = item.quote_lines?.length ? JSON.parse(JSON.stringify(item.quote_lines)) : [blankLine()]
+    form.quote_lines = item.quote_lines?.length
+      ? item.quote_lines.map(({ serials, ...l }) => ({ ...JSON.parse(JSON.stringify(l)), serialsText: (serials ?? []).join('\n') }))
+      : [blankLine()]
+    // 舊資料：序號只存在 items.serials、明細列沒有分開填 → 先維持單一序號欄
+    lineSerialMode.value = !(item.serials && !item.quote_lines?.some((l) => l.serials?.length))
     // 舊資料的報價金額與明細總計不同時，視為手動輸入，不自動覆蓋
     amountTouched.value = item.quote_amount !== null && item.quote_amount !== quoteTotals(item.quote_lines).total
     // 等明細帶入數量／名稱的 watch 跑完再記快照，才不會一打開就算「有變更」
-    nextTick(() => (snapshot.value = JSON.stringify(form)))
+    nextTick(() => {
+      snapshot.value = JSON.stringify(form)
+      // 從明細頁按「✓ 已收貨」過來（需序號廠商）：切成已收貨並移到序號欄；在快照之後才改，沒存就離開會提示
+      if (route.query.receive && form.status === 'ordered') {
+        setStatus('received')
+        focusSerials()
+      }
+    })
   }
 })
 
@@ -126,13 +139,30 @@ const requesters = nameList('requesters', 'requester', '需求人')
 
 // 貨件序號：設定頁勾「需序號」的廠商，標為已收貨時必填；一行一個，貼上時逗號、句點、空白也當分隔
 const serialVendors = ref(new Set())
-onMounted(async () => {
-  const { data } = await supabase.from('vendors').select('name').eq('need_serials', true)
+const serialVendorsReady = supabase.from('vendors').select('name').eq('need_serials', true).then(({ data }) => {
   serialVendors.value = new Set((data ?? []).map((r) => r.name))
 })
 const needSerials = computed(() => serialVendors.value.has(form.vendor))
 const splitSerials = (t) => String(t ?? '').split(/[\s,，、;；.。&＆/／|｜]+/).filter(Boolean)
-const serialList = computed(() => splitSerials(form.serials))
+// 有報價明細時，每個品項（有品名、單價不為負）各自填序號，庫存才分得出型號
+const serialLines = computed(() => filledLines.value.filter((l) => String(l.name ?? '').trim() && !(Number(l.price) < 0)))
+const perLine = computed(() => lineSerialMode.value && serialLines.value.length > 0)
+const lineTitle = (l) => String(l.name ?? '').trim().split('\n')[0]
+const lineSerialCount = (l) => splitSerials(l.serialsText).length
+const serialList = computed(() => (perLine.value ? serialLines.value.flatMap((l) => splitSerials(l.serialsText)) : splitSerials(form.serials)))
+const dupSerials = computed(() => [...new Set(serialList.value.filter((s, i, a) => a.indexOf(s) !== i))])
+// 舊資料改為按品項分開填：原本的序號先放到第一項，再自行剪下貼到其他品項
+function splitByLine() {
+  serialLines.value[0].serialsText = splitSerials(form.serials).join('\n')
+  lineSerialMode.value = true
+}
+async function focusSerials() {
+  await serialVendorsReady
+  await nextTick()
+  const el = document.querySelector('.serial-input')
+  el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  el?.focus({ preventScroll: true })
+}
 const expectQty = computed(() => (hasLines.value ? totals.value.qty : form.qty))
 
 // 專案：列出進行中（未收貨）料件的專案；新專案當場輸入，存檔後自然出現在清單
@@ -203,21 +233,30 @@ const missing = computed(() => {
   if (form.status === 'received') keys.push('received_date')
   const list = keys.filter((k) => isEmpty(form[k]))
   if (form.status === 'received' && needSerials.value && !serialList.value.length) list.push('serials')
+  if (dupSerials.value.length) list.push('serials')
   if (dueChanged.value && isEmpty(reason.value)) list.push('reason')
   return list
 })
 
 watch(missing, (m) => {
   if (!showErrors.value) return
-  err.value = m.length ? '還有欄位沒填：' + m.map((k) => LABELS[k]).join('、') : ''
+  err.value = missingMsg(m)
 })
+
+function missingMsg(m) {
+  const rest = m.filter((k) => k !== 'serials' || serialList.value.length === 0)
+  const msgs = []
+  if (rest.length) msgs.push('還有欄位沒填：' + rest.map((k) => LABELS[k]).join('、'))
+  if (dupSerials.value.length) msgs.push('序號重複：' + dupSerials.value.join('、'))
+  return msgs.join('；')
+}
 
 const bad = (k) => showErrors.value && missing.value.includes(k)
 
 async function save() {
   if (missing.value.length) {
     showErrors.value = true
-    err.value = '還有欄位沒填：' + missing.value.map((k) => LABELS[k]).join('、')
+    err.value = missingMsg(missing.value)
     await nextTick()
     const first = document.querySelector('.form .invalid')
     first?.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -232,7 +271,11 @@ async function save() {
   payload.serials = serialList.value.join('\n') || null
   if (dueChanged.value) payload.due_change_reason = reason.value.trim()
   payload.quote_lines = hasLines.value
-    ? filledLines.value.map((l) => ({ name: String(l.name ?? '').trim(), qty: l.qty ?? null, unit: l.unit || null, price: l.price ?? null }))
+    ? filledLines.value.map((l) => {
+      const line = { name: String(l.name ?? '').trim(), qty: l.qty ?? null, unit: l.unit || null, price: l.price ?? null }
+      const serials = perLine.value && serialLines.value.includes(l) ? splitSerials(l.serialsText) : []
+      return serials.length ? { ...line, serials } : line
+    })
     : null
 
   const q = isNew.value
@@ -390,12 +433,28 @@ async function save() {
       <legend>到貨</legend>
       <div class="grid">
         <label :class="{ invalid: bad('received_date') }">到貨日 *<input v-model="form.received_date" type="date" /></label>
-        <label v-if="needSerials || original?.serials" class="span2" :class="{ invalid: bad('serials') }">序號{{ needSerials ? ' *' : '' }}
-          <textarea v-model="form.serials" rows="3" placeholder="一行一個，可直接貼上（逗號、句點、空白、&amp; 分隔也可以）" />
-          <small v-if="serialList.length" class="muted">
-            已填 {{ serialList.length }} 個<span v-if="expectQty && serialList.length !== expectQty" class="warn">，數量是 {{ expectQty }}，請確認</span>
-          </small>
-        </label>
+        <component :is="perLine ? 'div' : 'label'" v-if="needSerials || original?.serials" class="span2 serials-field" :class="{ invalid: bad('serials') }">序號{{ needSerials ? ' *' : '' }}
+          <template v-if="perLine">
+            <small class="muted">依品項分開填，庫存才分得出型號</small>
+            <label v-for="(l, i) in serialLines" :key="i" class="line-serials">
+              <span class="line-serials-title">{{ lineTitle(l) }}<span class="muted">（{{ l.qty ?? '?' }} {{ l.unit }}）</span></span>
+              <textarea v-model="l.serialsText" class="serial-input" rows="2" placeholder="一行一個，可直接貼上（逗號、句點、空白、&amp; 分隔也可以）" />
+              <small v-if="lineSerialCount(l)" class="muted">
+                已填 {{ lineSerialCount(l) }} 個<span v-if="l.qty && lineSerialCount(l) !== Number(l.qty)" class="warn">，數量是 {{ l.qty }}，請確認</span>
+              </small>
+            </label>
+          </template>
+          <template v-else>
+            <textarea v-model="form.serials" class="serial-input" rows="3" placeholder="一行一個，可直接貼上（逗號、句點、空白、&amp; 分隔也可以）" />
+            <small v-if="serialList.length" class="muted">
+              已填 {{ serialList.length }} 個<span v-if="expectQty && serialList.length !== expectQty" class="warn">，數量是 {{ expectQty }}，請確認</span>
+            </small>
+            <small v-if="serialLines.length > 1" class="muted">
+              舊資料的序號沒有分品項。<button type="button" class="btn link" @click="splitByLine">改為按品項分開填</button>
+            </small>
+          </template>
+          <small v-if="dupSerials.length" class="warn">序號重複：{{ dupSerials.join('、') }}</small>
+        </component>
       </div>
     </fieldset>
 
