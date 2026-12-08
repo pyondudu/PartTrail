@@ -179,7 +179,7 @@ async function saveEdit() {
     <div v-if="!loading && !store.loading && summary.length" class="lines-wrap sum-wrap">
       <table class="lines-table sum-table">
         <thead>
-          <tr><th>型號</th><th>品名</th><th>廠商</th><th class="num">在庫</th><th class="num">已領用</th><th class="num">合計</th></tr>
+          <tr><th>型號</th><th>品名</th><th>廠商</th><th class="num">在庫</th><th class="num">已領用</th></tr>
         </thead>
         <tbody>
           <tr v-for="g in summary" :key="g.key" :class="{ on: q.trim() === g.model }" title="點一下只列這個型號的序號" @click="pickModel(g)">
@@ -188,7 +188,6 @@ async function saveEdit() {
             <td>{{ g.vendor }}</td>
             <td class="num strong">{{ g.in_stock }}</td>
             <td class="num muted">{{ g.issued }}</td>
-            <td class="num">{{ g.in_stock + g.issued }}</td>
           </tr>
         </tbody>
       </table>
