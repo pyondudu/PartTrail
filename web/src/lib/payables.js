@@ -26,15 +26,23 @@ export function itemsText(items) {
 // 交易條件用選的（廠商與發票共用）
 export const TERMS = ['Net 90days', 'Net 60days', 'Net 30days', 'End of Month']
 
-// 交易條件「Net 90days」→ 發票月底起算 90 天（例：10/14 → 10/31 + 90 = 隔年 1/29）
-// 「End of Month」→ 發票當月月底
+// 每月 25 號結帳：發票日 25 號（含）以前算當月貨款，26 號以後算下個月
+const CUTOFF_DAY = 25
+
+// 交易條件「Net 60days」→ 結帳月往後 60÷30 = 2 個月，在那個月月底前付款；「End of Month」→ 結帳月月底
+// 付款日取那個月最後一個工作日（避開週六日，國定假日不處理）
+// 例：12/07 Net 60 → 12 月貨款 → 2 月底 2/28 是週日 → 2/26（五）；12/26 Net 60 → 1 月貨款 → 3/31
 export function payDueDate(invoiceDate, terms) {
   const eom = /end of month/i.test(String(terms || ''))
   const n = eom ? 0 : Number(String(terms || '').match(/\d+/)?.[0])
   if (!invoiceDate || (!n && !eom)) return ''
-  const { y, m } = ymd(invoiceDate)
-  const d = new Date(y, m, 0) // 發票當月最後一天
-  d.setDate(d.getDate() + n)
+  const { y, m, d: day } = ymd(invoiceDate)
+  const billMonth = day > CUTOFF_DAY ? m + 1 : m // 1 起算，可能是 13（跨年由 Date 處理）
+  const months = eom ? 0 : Math.round(n / 30)
+  const d = new Date(y, billMonth + months, 0) // 目標月最後一天
+  const wd = d.getDay()
+  if (wd === 6) d.setDate(d.getDate() - 1)
+  if (wd === 0) d.setDate(d.getDate() - 2)
   return [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join('-')
 }
 

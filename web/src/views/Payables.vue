@@ -271,7 +271,7 @@ async function removeInvoice() {
           <small v-else-if="edit.payment_terms" class="muted">依設定頁的廠商設定，要改請到 <router-link to="/settings">設定</router-link></small>
         </div>
         <label>預計付款日<input v-model="edit.pay_due_date" type="date" @input="dueTouched = true" />
-          <small class="muted">依交易條件自動計算（發票月底 + 天數），可修改</small>
+          <small class="muted">依交易條件自動計算（25 號結帳，Net 天數÷30 個月後的月底最後工作日），可修改</small>
         </label>
         <label>付款方式（接在付款日後）<input v-model="edit.pay_method" placeholder="匯款" /></label>
         <label class="span2">品項<textarea v-model="edit.items_text" rows="4" @input="textTouched = true" /></label>
