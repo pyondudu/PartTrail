@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { supabase } from '../lib/supabase'
-import { store, getItem } from '../lib/store'
+import { store, getItem, upsertItem, dropItem } from '../lib/store'
 import { uploadAttachments, renameDuplicates } from '../lib/attachments'
 import QuoteLines from '../components/QuoteLines.vue'
 import Skeleton from '../components/Skeleton.vue'
@@ -86,9 +86,10 @@ async function markReceived() {
     return router.push({ path: `/item/${props.id}/edit`, query: { receive: '1' } })
   }
   if (!(await confirmBox('標記為已收貨（到貨日：今天）？', { ok: '已收貨' }))) return
-  const { error } = await supabase.from('items').update({ status: 'received', received_date: todayStr() }).eq('id', props.id)
-  if (error) toast('標記收貨失敗：' + error.message, 'error')
-  else toast('已標記收貨')
+  const { data, error } = await supabase.from('items').update({ status: 'received', received_date: todayStr() }).eq('id', props.id).select().single()
+  if (error) return toast('標記收貨失敗：' + error.message, 'error')
+  upsertItem(data)
+  toast('已標記收貨')
 }
 
 async function upload(e) {
@@ -119,11 +120,17 @@ async function removeFile(f) {
 
 async function removeItem() {
   if (!(await confirmBox(`確定刪除「${item.value.part_name}」？\n此動作無法復原。`, { ok: '刪除', danger: true }))) return
-  const paths = files.value.map((f) => f.file_path)
-  if (paths.length) await supabase.storage.from('attachments').remove(paths)
-  const { error } = await supabase.from('items').delete().eq('id', props.id)
+  // 先刪料件再刪檔案：料件刪不掉時（例如序號已領用）附檔不會遺失
+  const { id } = props
+  const { data: att, error: ae } = await supabase.from('attachments').select('file_path').eq('item_id', id)
+  if (ae) return toast('刪除失敗：' + ae.message, 'error')
+  const { error } = await supabase.from('items').delete().eq('id', id)
   if (error) return toast('刪除失敗：' + error.message, 'error')
-  toast('已刪除料件')
+  const paths = att.map((f) => f.file_path)
+  const { error: se } = paths.length ? await supabase.storage.from('attachments').remove(paths) : {}
+  dropItem(id)
+  if (se) toast('料件已刪除，但附檔清除失敗：' + se.message, 'error')
+  else toast('已刪除料件')
   router.replace('/')
 }
 </script>

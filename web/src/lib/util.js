@@ -15,6 +15,12 @@ function parseDate(s) {
 export function todayStr(offset = 0) {
   const d = new Date()
   d.setDate(d.getDate() + offset)
+  return localDateStr(d)
+}
+
+// 時間戳記 → 本地日期 YYYY-MM-DD（直接切字串會拿到 UTC 日期，早上 8 點前差一天）
+export function localDateStr(t) {
+  const d = new Date(t)
   return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-')
 }
 

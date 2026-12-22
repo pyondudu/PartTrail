@@ -2,12 +2,13 @@
 import { onMounted, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { configured, supabase } from './lib/supabase'
-import { store, initAuth } from './lib/store'
+import { store, initAuth, retry } from './lib/store'
 import Login from './views/Login.vue'
 import { ICON, SITE_NAME, SITE_TAGLINE } from './lib/util'
 import { update, checkUpdate, applyUpdate, formatBuild, watchUpdates } from './lib/update'
-import { toastState } from './lib/toast'
+import { toast, toastState } from './lib/toast'
 import Dialog from './components/Dialog.vue'
+import Skeleton from './components/Skeleton.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -28,7 +29,11 @@ function isActive(to) {
 const ready = ref(false)
 
 onMounted(async () => {
-  if (configured) await initAuth()
+  try {
+    if (configured) await initAuth()
+  } catch (e) {
+    store.error = '啟動失敗：' + e.message
+  }
   ready.value = true
   watchUpdates()
 })
@@ -40,9 +45,17 @@ watch(() => update.status, (v) => {
   if (v === 'latest' || v === 'error') resetTimer = setTimeout(() => (update.status = 'idle'), 4000)
 })
 
+const retrying = ref(false)
+async function onRetry() {
+  retrying.value = true
+  try { await retry() } catch (e) { store.error = '連線失敗：' + e.message } finally { retrying.value = false }
+}
+
 // 登出後回到總表，下一個登入的人不會停在上一個人看的頁面
+// 只登出這台裝置，不影響手機、桌面精靈等其他裝置
 async function logout() {
-  await supabase.auth.signOut()
+  const { error } = await supabase.auth.signOut({ scope: 'local' })
+  if (error && store.session) return toast('登出失敗：' + error.message, 'error')
   router.replace('/')
 }
 </script>
@@ -56,7 +69,14 @@ async function logout() {
     <div v-if="update.status === 'available'" class="update-banner">
       有新版本 <button class="btn small primary" @click="applyUpdate">立即更新</button>
     </div>
-    <Login v-if="!store.session" />
+    <div v-if="store.error || retrying" class="center-box card">
+      <h2>無法載入資料</h2>
+      <p>{{ store.error || '重新連線中…' }}</p>
+      <button class="btn primary" :class="{ loading: retrying }" :disabled="retrying" @click="onRetry">重試</button>
+      <button v-if="store.session" class="btn link" @click="logout">登出</button>
+    </div>
+    <Login v-else-if="!store.session" />
+    <main v-else-if="!store.role" class="container"><Skeleton /></main>
     <template v-else>
       <div class="shell">
         <aside class="sidebar">

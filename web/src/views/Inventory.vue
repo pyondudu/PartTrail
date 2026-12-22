@@ -11,6 +11,7 @@ const vendor = ref('')
 import Skeleton from '../components/Skeleton.vue'
 import { computed, onMounted, reactive, ref as vref, watch } from 'vue'
 import { supabase } from '../lib/supabase'
+import { fetchAll } from '../lib/paging'
 import { store } from '../lib/store'
 import { toast } from '../lib/toast'
 import { fmtDate, todayStr, firstLineText } from '../lib/util'
@@ -24,7 +25,7 @@ const trackedVendors = vref(new Set())
 
 async function load() {
   const [{ data, error }, { data: vs, error: vErr }] = await Promise.all([
-    supabase.from('serial_units').select('*'),
+    fetchAll(() => supabase.from('serial_units').select('*')),
     supabase.from('vendors').select('name').eq('need_serials', true),
   ])
   loading.value = false

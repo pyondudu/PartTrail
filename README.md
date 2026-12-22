@@ -12,7 +12,7 @@
 
 ## 1. 建立 Supabase（約 10 分鐘，一次性）
 
-> 本專案進度：✅ 1-1 建立專案（`https://pcujnsjukppnobdvwijl.supabase.co`，Tokyo）　✅ 1-2 執行 schema.sql　⏸ 1-3 起尚未完成
+> 本專案進度：✅ 1-1 建立專案（`https://pcujnsjukppnobdvwijl.supabase.co`，Tokyo）　✅ 1-2 執行 schema.sql　✅ 1-5 已關閉公開註冊（請保持關閉：新帳號預設就能讀取全部資料）
 
 ### 1-1 建立專案
 1. 到 <https://supabase.com> 註冊，建立 Organization（Plan 選 **Free**）。
@@ -144,7 +144,7 @@ npm run icons                   # 重新產生圖示 PNG
 
 | 日期 | 廠商 | 報價單編號 | 品項 | 金額(含稅價) | 付款方式 | 交易條件 | 發票日期與編號 | 預計付款日 | 備註 |
 |---|---|---|---|---|---|---|---|---|---|
-| 10/14 | 羣元 | Q1150922018 | 每料件一行 `品名 *數量單位` | NT$23,972 | | Net 90days | `2026.10.14 & FM05642853` | 2027/1/29匯款 | 請購單號:V2026100007 |
+| 10/14 | 範例廠商 | Q0000001 | 每料件一行 `品名 *數量單位` | NT$10,500 | | Net 90days | `2026.10.14 & AB12345678` | 2027/1/29匯款 | 請購單號:V2026000001 |
 
 - **儲存**：存進 PartTrail（料件明細會多一張「發票」卡片）。
 - **📋 複製這列**：到試算表最下方空白列的 **A 欄**按 Ctrl+V（多行品項會留在同一格）。PartTrail 不會連到試算表，不會動到試算表任何既有資料。
@@ -162,8 +162,12 @@ npm run icons                   # 重新產生圖示 PNG
 
 貨件序號：已在用的資料庫在 SQL Editor 執行 `supabase/serials_migration.sql`，只新增 `items.serials`、`vendors.need_serials` 兩個欄位，可重複執行。**要先執行再部署網頁**。
 
-序號庫存：已在用的資料庫在 SQL Editor 執行 `supabase/inventory_migration.sql`，新增 `serial_units` 表與同步序號的 trigger，並把既有料件的序號全部列為在庫；不修改、不刪除 `items` 既有資料，可重複執行。**要先執行再部署網頁**，否則庫存頁讀取會失敗。（`serial_units.issued_to` 領用人欄位目前未使用。）
+序號庫存：已在用的資料庫在 SQL Editor 執行 `supabase/inventory_migration.sql`，新增 `serial_units` 表與同步序號的 trigger，並把既有料件的序號全部列為在庫；不修改、不刪除 `items` 既有資料。**要先執行再部署網頁**，否則庫存頁讀取會失敗。（`serial_units.issued_to` 領用人欄位目前未使用。）
 
 序號分品項：已在用的資料庫在 SQL Editor 執行 `supabase/serial_model_migration.sql`，新增 `serial_units.model`（型號）並改寫同步 trigger（改看報價明細各列的 `serials`），不修改、不刪除既有資料，可重複執行。**要先執行再部署網頁**，否則分品項填的序號庫存不會記型號。
+
+權限強化：已在用的資料庫在 SQL Editor 執行 `supabase/hardening_migration.sql`（需先執行過序號庫存那一份）。交期與狀態歷程改為只能由系統寫入、有已領用序號的料件不能刪除、附檔限照片與 PDF 且單檔 20MB；不修改、不刪除既有資料，可重複執行，與部署網頁沒有先後順序。
+
+> 執行過「序號分品項」之後，不要再重跑 `inventory_migration.sql`，會把同步 trigger 退回不分型號的舊版。
 
 欄位順序或標題若有調整，需同步修改 `web/src/lib/payables.js` 的 `buildRow`。

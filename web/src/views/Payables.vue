@@ -1,8 +1,9 @@
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { supabase } from '../lib/supabase'
-import { store } from '../lib/store'
-import { fmtDate, fmtMoney, todayStr } from '../lib/util'
+import { fetchAll } from '../lib/paging'
+import { store, upsertItem } from '../lib/store'
+import { fmtDate, fmtMoney, localDateStr, todayStr } from '../lib/util'
 import { COLUMNS, buildRow, itemsText, payDueDate, copyRows } from '../lib/payables'
 import { toast } from '../lib/toast'
 import { confirmBox } from '../lib/dialog'
@@ -15,9 +16,9 @@ const busyBtn = ref('') // 哪個按鈕在轉圈：save / pasted
 
 async function loadInvoices() {
   // 已登打發票：日期近的在上面（使用者指定的例外）
-  const { data, error } = await supabase.from('invoices').select('*').order('invoice_date', { ascending: false }).order('created_at', { ascending: false })
-  if (error) err.value = '讀取發票失敗：' + error.message
-  invoices.value = data ?? []
+  const { data, error } = await fetchAll(() => supabase.from('invoices').select('*').order('invoice_date', { ascending: false }).order('created_at', { ascending: false }))
+  if (error) { toast('讀取發票失敗：' + error.message, 'error'); return }
+  invoices.value = data
 }
 onMounted(async () => {
   await loadInvoices()
@@ -122,7 +123,7 @@ const missing = computed(() => {
 })
 const bad = (k) => showErrors.value && missing.value.includes(k)
 
-// 存發票、連結料件、記住廠商交易條件；回傳存好的發票
+// 存發票、連結料件；全部成功才回傳存好的發票
 async function saveInvoice() {
   if (missing.value.length) {
     showErrors.value = true
@@ -131,6 +132,9 @@ async function saveInvoice() {
   }
   err.value = ''
   const e = edit.value
+  const no = e.invoice_no.trim().toUpperCase()
+  if (invoices.value.some((v) => v.id !== e.id && v.vendor === e.vendor && v.invoice_no.trim().toUpperCase() === no)
+    && !(await confirmBox(`${e.vendor} 已經有發票號碼「${e.invoice_no.trim()}」，確定要再存一張嗎？`, { ok: '仍要儲存', danger: true }))) return null
   const payload = {
     vendor: e.vendor, quote_no: e.quote_no?.trim() || null,
     invoice_date: e.invoice_date, invoice_no: e.invoice_no.trim(), amount: e.amount,
@@ -147,13 +151,15 @@ async function saveInvoice() {
   // 只動這張發票相關料件的 invoice_id
   const ids = [...e.itemIds]
   const removed = candidateItems.value.filter((i) => i.invoice_id === data.id && !e.itemIds.has(i.id)).map((i) => i.id)
-  const r1 = await supabase.from('items').update({ invoice_id: data.id }).in('id', ids)
-  const r2 = removed.length ? await supabase.from('items').update({ invoice_id: null }).in('id', removed) : {}
-  if (r1.error || r2.error) { err.value = '發票已儲存，但料件連結失敗：' + (r1.error || r2.error).message }
+  const r1 = await supabase.from('items').update({ invoice_id: data.id }).in('id', ids).select()
+  const r2 = removed.length ? await supabase.from('items').update({ invoice_id: null }).in('id', removed).select() : {}
+  for (const row of [...(r1.data ?? []), ...(r2.data ?? [])]) upsertItem(row)
+  const linkErr = r1.error || r2.error
+  if (linkErr) err.value = '發票已儲存，但料件連結失敗，請再按一次儲存：' + linkErr.message
 
   edit.value = { ...edit.value, ...data }
   await loadInvoices()
-  return data
+  return linkErr ? null : data // 連結失敗時保留表單；已有 id，重按只會更新同一張
 }
 
 async function save() {
@@ -254,11 +260,11 @@ async function removeInvoice() {
 
       <div class="grid">
         <label :class="{ invalid: bad('invoice_date') }">發票日期 *<input v-model="edit.invoice_date" type="date" /></label>
-        <label :class="{ invalid: bad('invoice_no') }">發票號碼 *<input v-model="edit.invoice_no" placeholder="FM05642853" /></label>
+        <label :class="{ invalid: bad('invoice_no') }">發票號碼 *<input v-model="edit.invoice_no" placeholder="AB12345678" /></label>
         <label :class="{ invalid: bad('amount') }">金額（含稅）*
           <input v-model.number="edit.amount" type="number" min="0" step="any" inputmode="decimal" :placeholder="quoteSum !== null ? `報價合計 ${fmtMoney(quoteSum)}` : ''" />
         </label>
-        <label>請購單號<input v-model="edit.pr_no" placeholder="V2026100005" /></label>
+        <label>請購單號<input v-model="edit.pr_no" placeholder="V2026000001" /></label>
         <label>報價單編號<input v-model="edit.quote_no" /></label>
         <div class="terms-field" :class="{ invalid: bad('payment_terms') }">
           <span class="muted">交易條件</span>
@@ -285,7 +291,7 @@ async function removeInvoice() {
         </table>
       </div>
 
-      <p v-if="edit.exported_at" class="muted">已於 {{ fmtDate(edit.exported_at.slice(0, 10)) }} 標記為已貼上。</p>
+      <p v-if="edit.exported_at" class="muted">已於 {{ fmtDate(localDateStr(edit.exported_at)) }} 標記為已貼上。</p>
       <p v-if="err" class="msg error">{{ err }}</p>
       <div class="form-actions wrap">
         <button v-if="edit.id" class="btn link danger" :disabled="busy" @click="removeInvoice">刪除發票</button>

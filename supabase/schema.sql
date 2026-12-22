@@ -185,7 +185,7 @@ create trigger items_after_write after insert or update on public.items
   for each row execute function public.items_after_write();
 
 -- ─────────────────────────────────────────────
--- RLS：editor 可讀寫；viewer 唯讀；未登入不可存取
+-- RLS：editor 可讀寫；viewer 唯讀；未登入不可存取。交期與狀態歷程只由 trigger 寫入
 -- ─────────────────────────────────────────────
 alter table public.profiles         enable row level security;
 alter table public.items            enable row level security;
@@ -198,37 +198,39 @@ alter table public.invoices         enable row level security;
 
 drop policy if exists "profiles self read" on public.profiles;
 create policy "profiles self read" on public.profiles
-  for select using (id = auth.uid() or public.my_role() = 'editor');
+  for select to authenticated using (id = (select auth.uid()) or (select public.my_role()) = 'editor');
 
 do $$
 declare t text;
 begin
   foreach t in array array['items', 'due_date_history', 'status_log', 'attachments', 'vendors', 'requesters', 'invoices'] loop
     execute format('drop policy if exists "read for members" on public.%I', t);
-    execute format('create policy "read for members" on public.%I for select using (public.my_role() in (''editor'', ''viewer''))', t);
+    execute format('create policy "read for members" on public.%I for select to authenticated using ((select public.my_role()) in (''editor'', ''viewer''))', t);
     execute format('drop policy if exists "write for editors" on public.%I', t);
-    execute format('create policy "write for editors" on public.%I for all using (public.my_role() = ''editor'') with check (public.my_role() = ''editor'')', t);
+    if t not in ('due_date_history', 'status_log') then
+      execute format('create policy "write for editors" on public.%I for all to authenticated using ((select public.my_role()) = ''editor'') with check ((select public.my_role()) = ''editor'')', t);
+    end if;
   end loop;
 end $$;
 
 -- ─────────────────────────────────────────────
 -- Storage：私有 bucket「attachments」
 -- ─────────────────────────────────────────────
-insert into storage.buckets (id, name, public)
-values ('attachments', 'attachments', false)
-on conflict (id) do nothing;
+-- 單檔上限 20MB，只收照片與 PDF（同 web/src/lib/attachments.js）
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('attachments', 'attachments', false, 20971520,
+        array['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif', 'application/pdf'])
+on conflict (id) do update set file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
 
 drop policy if exists "attachments read for members" on storage.objects;
 create policy "attachments read for members" on storage.objects
-  for select using (bucket_id = 'attachments' and public.my_role() in ('editor', 'viewer'));
-
+  for select to authenticated using (bucket_id = 'attachments' and (select public.my_role()) in ('editor', 'viewer'));
 drop policy if exists "attachments write for editors" on storage.objects;
 create policy "attachments write for editors" on storage.objects
-  for insert with check (bucket_id = 'attachments' and public.my_role() = 'editor');
-
+  for insert to authenticated with check (bucket_id = 'attachments' and (select public.my_role()) = 'editor');
 drop policy if exists "attachments delete for editors" on storage.objects;
 create policy "attachments delete for editors" on storage.objects
-  for delete using (bucket_id = 'attachments' and public.my_role() = 'editor');
+  for delete to authenticated using (bucket_id = 'attachments' and (select public.my_role()) = 'editor');
 
 -- ─────────────────────────────────────────────
 -- Realtime：items 異動即時推播
@@ -324,6 +326,23 @@ drop trigger if exists items_sync_serials on public.items;
 create trigger items_sync_serials after insert or update of serials, quote_lines on public.items
   for each row execute function public.items_sync_serials();
 
+-- 有已領用序號的料件不能刪除（否則領用紀錄會跟著消失）
+create or replace function public.items_block_issued_delete()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare blocked text;
+begin
+  select string_agg(serial, '、') into blocked
+  from serial_units where item_id = old.id and status = 'issued';
+  if blocked is not null then
+    raise exception '序號已領用，不能刪除料件：%（請先在庫存頁退回入庫）', blocked;
+  end if;
+  return old;
+end $$;
+
+drop trigger if exists items_block_issued_delete on public.items;
+create trigger items_block_issued_delete before delete on public.items
+  for each row execute function public.items_block_issued_delete();
+
 -- 既有料件的序號全部轉為在庫
 insert into public.serial_units (item_id, serial)
 select distinct i.id, btrim(x)
@@ -335,10 +354,10 @@ on conflict (item_id, serial) do nothing;
 alter table public.serial_units enable row level security;
 drop policy if exists "read for members" on public.serial_units;
 create policy "read for members" on public.serial_units
-  for select using (public.my_role() in ('editor', 'viewer'));
+  for select to authenticated using ((select public.my_role()) in ('editor', 'viewer'));
 drop policy if exists "write for editors" on public.serial_units;
 create policy "write for editors" on public.serial_units
-  for all using (public.my_role() = 'editor') with check (public.my_role() = 'editor');
+  for all to authenticated using ((select public.my_role()) = 'editor') with check ((select public.my_role()) = 'editor');
 
 -- ─────────────────────────────────────────────
 -- 建立帳號後，把自己設為 editor（把 email 換成你的）：

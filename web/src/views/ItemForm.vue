@@ -2,8 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, watchEffect } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { supabase } from '../lib/supabase'
-import { store, getItem } from '../lib/store'
-import { uploadAttachments, renameDuplicates } from '../lib/attachments'
+import { store, getItem, loadItems, upsertItem } from '../lib/store'
+import { uploadAttachments, renameDuplicates, fileProblem } from '../lib/attachments'
 import { STATUS, STATUS_KEYS, todayStr, fmtMoney, lineAmount, quoteTotals, shake } from '../lib/util'
 import { toast } from '../lib/toast'
 import { alertBox, confirmBox, promptBox, dialogState } from '../lib/dialog'
@@ -196,8 +196,11 @@ watch(() => form.unit, async (v, prev) => {
 // 儲存時一併上傳的附檔（多頁報價單可連續拍照或多選）；圖片附縮圖預覽
 const pending = ref([])
 function addFiles(e) {
-  const files = renameDuplicates([...e.target.files], pending.value.map((p) => p.file.name))
+  const chosen = [...e.target.files]
   e.target.value = ''
+  const problems = chosen.map(fileProblem).filter(Boolean)
+  if (problems.length) toast(problems.join('；'), 'error')
+  const files = renameDuplicates(chosen.filter((f) => !fileProblem(f)), pending.value.map((p) => p.file.name))
   for (const file of files) {
     pending.value.push({ file, url: file.type.startsWith('image/') ? URL.createObjectURL(file) : null })
   }
@@ -278,11 +281,19 @@ async function save() {
     })
     : null
 
+  // 只在資料仍是開啟時的版本才更新，避免蓋掉別人（或另一個分頁）剛存的內容
   const q = isNew.value
     ? supabase.from('items').insert(payload).select().single()
-    : supabase.from('items').update(payload).eq('id', props.id).select().single()
+    : supabase.from('items').update(payload).eq('id', props.id).eq('updated_at', original.value.updated_at).select().maybeSingle()
   const { data, error } = await q
   if (error) { busy.value = false; err.value = '儲存失敗：' + error.message; return }
+  if (!data) {
+    busy.value = false
+    err.value = '沒有儲存：這筆料件在你編輯期間已被修改或刪除。請先記下你改的內容，返回後重新開啟再編輯。'
+    loadItems({ quiet: true })
+    return
+  }
+  upsertItem(data)
   if (pending.value.length) {
     try {
       await uploadAttachments(data.id, pending.value.map((p) => p.file))

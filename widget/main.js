@@ -160,7 +160,9 @@ function tick() {
   const now = new Date()
   if (dayStr() !== lastDay) { lastDay = dayStr(); refresh() }
   if (now.getHours() === settings.notifyHour && lastHour !== settings.notifyHour) {
-    refresh().then(() => maybeNotify(true))
+    // 今天還沒提醒過時 refresh 自己會提醒，不重複跳
+    const notified = settings.lastNotifiedDay === dayStr()
+    refresh().then(() => notified && maybeNotify(true))
   }
   lastHour = now.getHours()
 }
@@ -227,8 +229,14 @@ function openSetup() {
   setupWin.on('closed', () => (setupWin = null))
 }
 
+// 只接受 http／https，避免設定值被拿去開啟其他程式或本機檔案
 function webBase() {
-  return (settings.webUrl || '').split('#')[0]
+  const url = (settings.webUrl || '').split('#')[0]
+  try {
+    return /^https?:$/.test(new URL(url).protocol) ? url : ''
+  } catch {
+    return ''
+  }
 }
 
 // ─────────────────────────── 系統匣 ───────────────────────────
@@ -276,7 +284,7 @@ ipcMain.on('drag-move', (_e, { dx, dy }) => {
 })
 ipcMain.on('drag-end', () => { dragStart = null; savePosition() })
 
-ipcMain.on('open-item', (_e, id) => webBase() && shell.openExternal(`${webBase()}#/item/${id}`))
+ipcMain.on('open-item', (_e, id) => webBase() && shell.openExternal(`${webBase()}#/item/${encodeURIComponent(id)}`))
 ipcMain.on('open-dashboard', () => webBase() && shell.openExternal(webBase()))
 ipcMain.on('open-setup', openSetup)
 ipcMain.on('refresh', refresh)
@@ -302,7 +310,7 @@ ipcMain.handle('login', async (_e, form) => {
     supabaseAnonKey: form.supabaseAnonKey.trim(),
     webUrl: form.webUrl.trim(),
     soonDays: Number(form.soonDays) || 3,
-    notifyHour: Number(form.notifyHour) || 9,
+    notifyHour: String(form.notifyHour ?? '').trim() === '' ? 9 : Number(form.notifyHour), // 0 點也是有效值
   })
   saveSettings(settings)
   if (changedServer || !supabase) initClient()
@@ -318,7 +326,7 @@ ipcMain.handle('login', async (_e, form) => {
 })
 
 ipcMain.handle('logout', async () => {
-  if (supabase) await supabase.auth.signOut()
+  if (supabase) await supabase.auth.signOut({ scope: 'local' }) // 只登出這台
   dropChannel()
   setState({ status: 'setup', items: [] })
   return { ok: true }

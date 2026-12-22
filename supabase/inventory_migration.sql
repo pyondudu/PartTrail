@@ -1,3 +1,5 @@
+-- ⚠ 已執行過 serial_model_migration.sql 的資料庫不要再跑這一份：會把同步 trigger 退回不分型號的舊版。
+--   不小心跑了，再執行一次 serial_model_migration.sql（以及 hardening_migration.sql）即可恢復。
 -- 序號庫存：每個序號一列，追蹤在庫／已領用。
 -- 序號仍在料件表單填寫（items.serials），由 trigger 自動同步到 serial_units：
 --   新增的序號 → 在庫；從料件移除的序號 → 刪除（已領用的不能移除，存檔會被擋下）。
