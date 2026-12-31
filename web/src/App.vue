@@ -18,7 +18,8 @@ const NAV = [
   { to: '/', label: '收貨總表', icon: 'M3 7h18M3 12h18M3 17h18' },
   { to: '/quotes', label: '報價查詢', icon: 'M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14zM20 20l-4-4' },
   { to: '/payables', label: '應付帳款', icon: 'M3 6h18v12H3zM3 10h18M7 15h4' },
-  { to: '/cost', label: '成本分析', icon: 'M4 20V10M10 20V4M16 20v-7M22 20H2' },
+  // 成本分析暫時隱藏，待重新規劃；還原時取消註解，並改回 main.js 的 /cost 路由
+  // { to: '/cost', label: '成本分析', icon: 'M4 20V10M10 20V4M16 20v-7M22 20H2' },
   { to: '/inventory', label: '庫存管理', icon: 'M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8' },
   { to: '/settings', label: '系統設定', icon: 'M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1' },
 ]

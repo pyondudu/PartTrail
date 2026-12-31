@@ -4,7 +4,8 @@ import App from './App.vue'
 import Dashboard from './views/Dashboard.vue'
 import ItemDetail from './views/ItemDetail.vue'
 import ItemForm from './views/ItemForm.vue'
-import Cost from './views/Cost.vue'
+// 成本分析暫時隱藏：還原時取消這行註解、/cost 改回 component: Cost，並取消 App.vue 的 NAV 註解
+// import Cost from './views/Cost.vue'
 import Payables from './views/Payables.vue'
 import Quotes from './views/Quotes.vue'
 import Inventory from './views/Inventory.vue'
@@ -21,7 +22,7 @@ const router = createRouter({
     { path: '/payables', component: Payables },
     { path: '/quotes', component: Quotes },
     { path: '/inventory', component: Inventory },
-    { path: '/cost', component: Cost },
+    { path: '/cost', redirect: '/' },
     { path: '/settings', component: Settings },
   ],
   scrollBehavior: (to, from, saved) => saved || { top: 0 },
