@@ -114,8 +114,13 @@ const all = computed(() =>
       || a.serial.localeCompare(b.serial, undefined, { numeric: true })))
 
 const vendors = computed(() => [...new Set(all.value.map((u) => u.item.vendor).filter(Boolean))].sort())
+// 狀態：in_stock 在庫、borrowed 在庫（借用）、issued 已領用；借用仍算在庫
+const STATUS_LABEL = { in_stock: '在庫', borrowed: '在庫（借用）', issued: '已領用' }
+const inStock = (u) => u.status !== 'issued'
+const statusMatch = (u) => !status.value || (status.value === 'in_stock' ? inStock(u) : u.status === status.value)
 const counts = computed(() => ({
-  in_stock: all.value.filter((u) => u.status === 'in_stock').length,
+  in_stock: all.value.filter(inStock).length,
+  borrowed: all.value.filter((u) => u.status === 'borrowed').length,
   issued: all.value.filter((u) => u.status === 'issued').length,
 }))
 
@@ -138,7 +143,7 @@ const matched = computed(() =>
     }
     return [{ ...u, hits, why: [...why] }]
   }))
-const hiddenCount = computed(() => (status.value ? matched.value.filter((u) => u.status !== status.value).length : 0))
+const hiddenCount = computed(() => matched.value.filter((u) => !statusMatch(u)).length)
 
 // 一個型號＋廠商一組；數量不受狀態篩選影響，rows 才是要列出的序號
 const groups = computed(() => {
@@ -152,9 +157,9 @@ const groups = computed(() => {
   }
   return [...m.values()]
     .map((g) => {
-      const rows = [...(status.value === 'issued' ? [] : g.in_stock), ...(status.value === 'in_stock' ? [] : g.issued)]
+      const rows = [...g.in_stock, ...g.issued].filter(statusMatch)
       const parts = [...g.parts]
-      return { ...g, rows, part: parts.length > 1 ? `${parts[0]} 等 ${parts.length} 種` : parts[0], pickable: rows.filter((u) => u.status === 'in_stock') }
+      return { ...g, rows, part: parts.length > 1 ? `${parts[0]} 等 ${parts.length} 種` : parts[0], borrowed: g.in_stock.filter((u) => u.status === 'borrowed').length, pickable: rows.filter(inStock) }
     })
     .filter((g) => g.rows.length)
     .sort((a, b) => a.model.localeCompare(b.model, 'zh-Hant', { numeric: true }))
@@ -183,7 +188,7 @@ function issuedTip(u) {
 
 // ── 勾選（批次領用）：換搜尋字時保留，可以連續找好幾支再一次領用 ──
 const picked = vref(new Set())
-const pickedUnits = computed(() => all.value.filter((u) => u.status === 'in_stock' && picked.value.has(u.id)))
+const pickedUnits = computed(() => all.value.filter((u) => inStock(u) && picked.value.has(u.id)))
 function toggle(id) {
   const s = new Set(picked.value)
   s.has(id) ? s.delete(id) : s.add(id)
@@ -245,7 +250,7 @@ async function saveEdit() {
   saves++
   if (error) return toast('儲存失敗：' + error.message, 'error')
   units.value = units.value.map((u) => (edit.ids.includes(u.id) ? { ...u, ...patch } : u))
-  toast(issued ? `已領用 ${edit.ids.length} 個序號` : '已存為在庫')
+  toast(issued ? `已領用 ${edit.ids.length} 個序號` : `已存為${STATUS_LABEL[edit.status]}`)
   picked.value = new Set()
   edit.open = false
 }
@@ -256,14 +261,15 @@ async function saveEdit() {
     <div class="page-head">
       <router-link to="/" class="btn ghost small back-home">← 收貨總表</router-link>
       <h2>庫存管理</h2>
-      <span class="muted small">在庫 {{ counts.in_stock }} · 已領用 {{ counts.issued }}</span>
+      <span class="muted small">在庫 {{ counts.in_stock }}{{ counts.borrowed ? `（借用 ${counts.borrowed}）` : '' }} · 已領用 {{ counts.issued }}</span>
     </div>
 
     <section class="toolbar">
       <input ref="searchEl" v-model="q" type="search" placeholder="搜尋序號、報價單號、型號、廠商、專案…" class="search" />
       <select v-model="status" aria-label="狀態">
         <option value="">全部狀態</option>
-        <option value="in_stock">在庫</option>
+        <option value="in_stock">在庫（含借用）</option>
+        <option value="borrowed">在庫（借用）</option>
         <option value="issued">已領用</option>
       </select>
       <select v-model="vendor" aria-label="廠商">
@@ -283,7 +289,7 @@ async function saveEdit() {
     <p v-else-if="!all.length" class="muted center empty">還沒有序號。系統設定勾選「需序號」的廠商，料件填寫序號後會自動出現在這裡。</p>
     <template v-else>
       <p v-if="hiddenCount" class="filter-note">
-        另有 {{ hiddenCount }} 個{{ status === 'in_stock' ? '已領用' : '在庫' }}符合
+        另有 {{ hiddenCount }} 個{{ { in_stock: '已領用', issued: '在庫' }[status] ?? '其他狀態的序號' }}符合
         <button class="btn link" @click="status = ''">顯示全部</button>
       </p>
       <p v-if="!groups.length" class="muted center empty">沒有符合條件的序號</p>
@@ -310,7 +316,7 @@ async function saveEdit() {
               <td class="strong">{{ g.model }}</td>
               <td>{{ g.part }}</td>
               <td>{{ g.vendor }}</td>
-              <td class="num" :class="g.in_stock.length ? 'strong' : 'muted'">{{ g.in_stock.length }}</td>
+              <td class="num" :class="g.in_stock.length ? 'strong' : 'muted'">{{ g.in_stock.length }}<div v-if="g.borrowed" class="sub">借用 {{ g.borrowed }}</div></td>
               <td class="num muted">{{ g.issued.length }}</td>
             </tr>
             <tr v-if="isOpen(g)" class="units">
@@ -326,7 +332,7 @@ async function saveEdit() {
                   <tbody>
                     <tr v-for="u in g.rows" :key="u.id" :class="{ gone: u.status === 'issued' }">
                       <td v-if="store.isEditor" class="pick">
-                        <input v-if="u.status === 'in_stock'" type="checkbox" :aria-label="'選取 ' + u.serial" :checked="picked.has(u.id)" @change="toggle(u.id)" />
+                        <input v-if="inStock(u)" type="checkbox" :aria-label="'選取 ' + u.serial" :checked="picked.has(u.id)" @change="toggle(u.id)" />
                       </td>
                       <td class="mono"><span :class="{ hit: u.hits.has('serial') }">{{ u.serial }}</span></td>
                       <td>{{ u.item.vendor }}</td>
@@ -337,9 +343,11 @@ async function saveEdit() {
                         <div v-for="w in u.why" :key="w" class="sub"><span class="hit">{{ w }}</span></div>
                       </td>
                       <td class="nowrap">{{ fmtDate(u.item.received_date) }}</td>
-                      <td><span class="inv-tag" :class="u.status" :title="issuedTip(u)">{{ u.status === 'issued' ? '已領用' : '在庫' }}</span></td>
+                      <td><span class="inv-tag" :class="u.status" :title="issuedTip(u)">{{ STATUS_LABEL[u.status] }}</span>
+                        <div v-if="u.status === 'borrowed' && u.note" class="sub pre">{{ u.note }}</div>
+                      </td>
                       <td v-if="store.isEditor" class="nowrap c-act">
-                        <button v-if="u.status === 'in_stock'" class="btn small" @click="openIssue([u])">領用</button>
+                        <button v-if="inStock(u)" class="btn small" @click="openIssue([u])">領用</button>
                         <button class="btn ghost small" @click="openEdit(u)">編輯</button>
                       </td>
                     </tr>
@@ -360,6 +368,7 @@ async function saveEdit() {
           <label v-if="edit.mode === 'edit'">狀態
             <select v-model="edit.status">
               <option value="in_stock">在庫</option>
+              <option value="borrowed">在庫（借用）</option>
               <option value="issued">已領用</option>
             </select>
           </label>
@@ -376,7 +385,7 @@ async function saveEdit() {
             </label>
           </template>
           <label>備註
-            <textarea v-model="edit.note" rows="2" :placeholder="edit.ids.length > 1 ? '空白則不更動各序號原本的備註' : ''" />
+            <textarea v-model="edit.note" rows="2" :placeholder="edit.ids.length > 1 ? '空白則不更動各序號原本的備註' : edit.status === 'borrowed' ? '借用人、日期，例：Benson 12/31' : ''" />
           </label>
           <div class="dialog-actions">
             <button type="button" class="btn ghost" @click="edit.open = false">取消</button>
@@ -414,7 +423,7 @@ async function saveEdit() {
 .unit-table .gone .item-link { color: inherit; }
 .unit-table .gone .btn { background: var(--surface); }
 .c-serial { width: 16%; } .c-vendor { width: 13%; } .c-quote { width: 17%; }
-.c-date { width: 136px; } .c-status { width: 78px; } .c-act { width: 138px; }
+.c-date { width: 136px; } .c-status { width: 124px; } .c-act { width: 138px; }
 .unit-table .c-act { text-align: right; }
 .mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }
 .hit { background: var(--soon-bg); color: var(--text); border-radius: 4px; box-shadow: 0 0 0 2px var(--soon-bg); }
@@ -425,6 +434,7 @@ async function saveEdit() {
 .inv-tag { font-size: 0.75rem; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
 .inv-tag[title] { cursor: help; }
 .inv-tag.in_stock { background: var(--done-bg); color: var(--done); }
+.inv-tag.borrowed { background: var(--soon-bg); color: var(--soon); }
 .inv-tag.issued { background: color-mix(in srgb, var(--muted) 30%, var(--surface)); color: var(--text); }
 .inv-dialog { display: flex; flex-direction: column; gap: 12px; }
 .inv-dialog h3 { margin: 0; }

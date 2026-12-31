@@ -252,7 +252,7 @@ create table if not exists public.serial_units (
   id              uuid primary key default gen_random_uuid(),
   item_id         uuid not null references public.items(id) on delete cascade,
   serial          text not null,
-  status          text not null default 'in_stock' check (status in ('in_stock', 'issued')),
+  status          text not null default 'in_stock' check (status in ('in_stock', 'borrowed', 'issued')),
   issued_to       text,   -- 領用人
   issued_project  text,   -- 領用專案
   issued_date     date,   -- 領用日
