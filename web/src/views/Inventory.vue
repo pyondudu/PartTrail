@@ -409,7 +409,10 @@ async function saveEdit() {
 .unit-table { table-layout: fixed; background: var(--surface); }
 .unit-table td { overflow-wrap: anywhere; }
 .unit-table .nowrap { overflow-wrap: normal; }
-.unit-table .gone td:not(.c-act) { color: var(--muted); }
+.unit-table .gone td { background: color-mix(in srgb, var(--muted) 14%, var(--surface)); border-color: color-mix(in srgb, var(--muted) 30%, var(--surface)); }
+.unit-table .gone td:not(.c-act) { color: color-mix(in srgb, var(--text) 70%, var(--surface)); }
+.unit-table .gone .item-link { color: inherit; }
+.unit-table .gone .btn { background: var(--surface); }
 .c-serial { width: 16%; } .c-vendor { width: 13%; } .c-quote { width: 17%; }
 .c-date { width: 136px; } .c-status { width: 78px; } .c-act { width: 138px; }
 .unit-table .c-act { text-align: right; }
@@ -422,7 +425,7 @@ async function saveEdit() {
 .inv-tag { font-size: 0.75rem; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
 .inv-tag[title] { cursor: help; }
 .inv-tag.in_stock { background: var(--done-bg); color: var(--done); }
-.inv-tag.issued { background: var(--quoted-bg); color: var(--quoted); }
+.inv-tag.issued { background: color-mix(in srgb, var(--muted) 30%, var(--surface)); color: var(--text); }
 .inv-dialog { display: flex; flex-direction: column; gap: 12px; }
 .inv-dialog h3 { margin: 0; }
 .serial-list { margin: -6px 0 0; max-height: 80px; overflow-y: auto; }
