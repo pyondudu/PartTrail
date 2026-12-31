@@ -345,6 +345,7 @@ async function saveEdit() {
                       <td class="nowrap">{{ fmtDate(u.item.received_date) }}</td>
                       <td><span class="inv-tag" :class="u.status" :title="issuedTip(u)">{{ STATUS_LABEL[u.status] }}</span>
                         <div v-if="u.status === 'borrowed' && u.note" class="sub pre">{{ u.note }}</div>
+                        <div v-if="u.status === 'issued' && u.issued_date" class="sub nowrap">{{ fmtDate(u.issued_date) }}</div>
                       </td>
                       <td v-if="store.isEditor" class="nowrap c-act">
                         <button v-if="inStock(u)" class="btn small" @click="openIssue([u])">領用</button>
